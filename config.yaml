@@ -1,0 +1,45 @@
+# hindsight-gate configuration.
+#
+# This file is bind-mounted read-only into the container at /app/config.yaml.
+# After editing it, restart only the gate:  docker compose restart hindsight-gate
+#
+# The gate has NO secrets — it is internal and unauthenticated on app-net.
+
+# Timezone for evaluating the drain windows below (no DST in Phoenix → stable).
+timezone: America/Phoenix
+
+# Upstream Hindsight base URL (container-to-container on app-net).
+hindsight_base_url: http://hindsight:8888
+
+# Drain windows — local (timezone) wall-clock, "HH:MM" 24h. Outside every window
+# the gate only accepts + coalesces retains; inside a window it drains the queue
+# one op at a time. A window may wrap midnight (start > end, e.g. "23:00"→"06:00").
+# Size windows so worst-case drain throughput >= inflow (see README risks).
+windows:
+  - start: "00:00"   # overnight off-peak
+    end: "06:00"
+  - start: "13:00"   # short midday top-up
+    end: "14:00"
+
+drain:
+  # The worker submits each op to Hindsight with async:true (returns an
+  # operation_id immediately), then polls /operations/{id} until terminal. It
+  # still submits ONE op at a time and does not claim the next row until the
+  # current op finishes — so the gate stays the sole GPU pacing authority.
+  #
+  # Seconds to wait between successive ops (GPU breathing room). 0 = back-to-back.
+  spacing_seconds: 5
+  # httpx timeout for the async submit POST and for each poll GET. Both are quick
+  # calls now (extraction runs on Hindsight's own worker), so this stays small.
+  submit_timeout_seconds: 30
+  # How often to poll GET /operations/{id} while an op is still running.
+  op_poll_interval_seconds: 15
+  # Per-op ceiling. If an extraction exceeds this, demote the row and retry it in
+  # the next window (idempotent per (document_id, content_hash)). 3600 = 60 min.
+  op_deadline_seconds: 3600
+  # How often the drain worker re-checks the window/queue while idle.
+  poll_interval_seconds: 15
+
+# httpx timeout for passthrough traffic (recall/config/health). Keep snappy —
+# recall is on the user's turn.
+proxy_timeout_seconds: 60

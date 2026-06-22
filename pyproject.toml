@@ -1,0 +1,23 @@
+[project]
+name = "hindsight-gate"
+version = "0.1.0"
+description = "Energy-aware retain queue (transparent reverse proxy) in front of Hindsight"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.115.6",
+    "uvicorn==0.34.0",
+    "httpx==0.28.1",
+    "pyyaml==6.0.2",
+    "tzdata==2025.1",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]   # no pytest-asyncio: tests wrap asyncio.run
+
+[tool.uv]
+package = false                    # virtual project: lock/sync deps, don't build app/
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

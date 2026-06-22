@@ -1,0 +1,70 @@
+# CI/CD for hindsight-gate: ruff lint + pytest on push/PR, plus build-and-publish (release) on merge to main.
+#
+# Runner: instance-wide gitea-act-runner on docker LXC 111 (same as the other
+# repos). Each job runs in a fresh catthehacker/ubuntu:act-22.04 container.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ruff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: ruff check
+        run: uv run ruff check app tests
+
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: pytest
+        run: uv run pytest -q
+
+  release:
+    needs: [ruff, pytest]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: ver
+        run: |
+          echo "v=$(grep -E '^version *= *"' pyproject.toml | head -1 \
+            | sed -E 's/^version *= *"([^"]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+      - name: Skip if already released
+        run: |
+          if git ls-remote --tags origin "refs/tags/v${{ steps.ver.outputs.v }}" | grep -q .; then
+            echo "v${{ steps.ver.outputs.v }} already tagged; skipping"
+            echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+      - name: Login, build, push
+        if: env.SKIP != '1'
+        run: |
+          set -euo pipefail
+          IMG=192.168.10.32:3000/jhonnold/hindsight-gate
+          echo "${{ secrets.REGISTRY_TOKEN }}" | docker login 192.168.10.32:3000 -u jhonnold --password-stdin
+          docker build -t "$IMG:${{ steps.ver.outputs.v }}" -t "$IMG:latest" .
+          docker push "$IMG:${{ steps.ver.outputs.v }}"
+          docker push "$IMG:latest"
+      - name: Git tag
+        if: env.SKIP != '1'
+        run: |
+          set -euo pipefail
+          git config user.name "gitea-actions"
+          git config user.email "gitea-actions@home.arpa"
+          git tag -a "v${{ steps.ver.outputs.v }}" -m "Release v${{ steps.ver.outputs.v }}"
+          git push origin "v${{ steps.ver.outputs.v }}"

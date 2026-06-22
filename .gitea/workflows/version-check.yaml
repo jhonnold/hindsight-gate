@@ -1,0 +1,29 @@
+# Fails a PR unless it bumps pyproject.toml [project].version to a valid
+# X.Y.Z strictly greater than the base branch. Enforce via branch protection
+# (require the "version-check" status check on main).
+name: version-check
+
+on:
+  pull_request:
+
+jobs:
+  version-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}   # author's literal value, not the merge ref
+      - name: Verify version bump
+        run: |
+          set -euo pipefail
+          BASE_REF="${{ github.base_ref }}"
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          extract() { grep -E '^version *= *"' | head -1 | sed -E 's/^version *= *"([^"]+)".*/\1/'; }
+          HEAD_VER="$(extract < pyproject.toml)"
+          BASE_VER="$(git show FETCH_HEAD:pyproject.toml | extract)"
+          echo "base=$BASE_VER head=$HEAD_VER"
+          echo "$HEAD_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            || { echo "::error::pyproject version '$HEAD_VER' is not valid X.Y.Z"; exit 1; }
+          dpkg --compare-versions "$HEAD_VER" gt "$BASE_VER" \
+            || { echo "::error::version must exceed base $BASE_VER, got $HEAD_VER"; exit 1; }
+          echo "OK: $BASE_VER -> $HEAD_VER"
